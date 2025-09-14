@@ -1,0 +1,653 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Retention Embed</title>
+<style>
+:root {
+  --pad: 20px;
+  --radius: 12px;
+  --bg: #f8fafc;
+  --fg: #111827;
+  --muted: #6b7280;
+  --grid: #e5e7eb;
+  --card: #ffffff;
+  --accent: #2563eb;
+  --accent-2: #1d4ed8;
+  --warn: #ef4444;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+  margin: 0;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', sans-serif;
+  background: var(--bg);
+  color: var(--fg);
+  line-height: 1.5;
+}
+.container { width: 100%; margin: 0 auto; padding: var(--pad); max-width: 100%; }
+.header { text-align: center; margin-bottom: 12px; }
+.title { font-size: 1.25rem; font-weight: 700; margin-bottom: 4px; }
+.subtitle { font-size: .95rem; color: var(--muted); }
+.hint { font-size: .85rem; color: #9ca3af; margin-top: 6px; }
+.grid { display: grid; grid-template-columns: 1fr; gap: 12px; }
+.card { background: var(--card); border-radius: var(--radius); padding: 14px; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+.card-title { font-size: 1rem; font-weight: 600; margin-bottom: 10px; }
+.video-container { position: relative; width: 100%; height: 0; padding-bottom: 56.25%; border-radius: 8px; overflow: hidden; background: #000; }
+.video-container iframe, .video-container .youtube-player {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+}
+.current-time { text-align: center; padding: 8px; background: #f3f4f6; border-radius: 8px; font-size: .95rem; }
+.time-value { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-weight: 700; color: var(--accent); }
+.chart-container { background: var(--card); border-radius: var(--radius); padding: 14px; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+.chart-wrapper { position: relative; height: clamp(260px, 45vw, 360px); border: 1px solid var(--grid); border-radius: 8px; background: #fff; }
+.chart-svg { width: 100%; height: 100%; background: transparent; border-radius: 8px; display:block; }
+.chart-line { fill: none; stroke: var(--accent); stroke-width: 3; cursor: pointer; }
+.chart-current-line { stroke: var(--warn); stroke-width: 2; stroke-dasharray: 5,5; }
+.chart-dot { fill: var(--accent-2); stroke: #fff; stroke-width: 2; r: 4; opacity: 0; }
+.chart-grid { stroke: var(--grid); stroke-width: 1; }
+.chart-axis { stroke: #888; stroke-width: 1; }
+.chart-text { font-size: 12px; fill: #666; text-anchor: middle; }
+.chart-label { font-size: 13px; font-weight: 700; fill: #374151; text-anchor: middle; }
+.tooltip {
+  position: absolute; background: var(--card); border: 1px solid var(--grid);
+  padding: 6px 8px; border-radius: 6px; box-shadow: 0 2px 8px rgba(0,0,0,.12);
+  font-size: 13px; pointer-events: none; opacity: 0; transition: opacity .15s; z-index: 1000;
+}
+.footer { text-align: center; padding: 10px; color: var(--muted); font-size: .9rem; }
+
+/* Compact class for Notion embeds */
+body.compact {
+  --pad: 12px;
+  --radius: 10px;
+}
+body.compact .title { font-size: 1.1rem; }
+body.compact .chart-wrapper { height: clamp(220px, 40vw, 320px); }
+/* Optionally hide header/footer */
+.hidden { display: none !important; }
+
+/* Dark mode for matching Notion dark theme */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0f172a;
+    --fg: #e5e7eb;
+    --muted: #9ca3af;
+    --grid: #253047;
+    --card: #0b1220;
+    --accent: #60a5fa;
+    --accent-2: #93c5fd;
+    --warn: #f87171;
+  }
+  .chart-axis { stroke: #a3a3a3; }
+  .chart-text { fill: #a3a3a3; }
+  .chart-wrapper { background: #0b1220; border-color: var(--grid); }
+  .current-time { background: #111827; }
+}
+
+/* Respect reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  * { animation: none !important; transition: none !important; }
+}
+</style>
+</head>
+<body>
+<div class="container">
+  <div class="header" id="hdr">
+    <div class="title">Retention</div>
+    <div class="subtitle" id="subtitle">YouTube відео</div>
+    <div class="hint" id="status">💡 Клік по графіку — перехід до часу у відео</div>
+  </div>
+
+  <div class="grid" id="video-block">
+    <div class="card">
+      <div class="card-title">🎥 Відео</div>
+      <div class="video-container">
+        <div id="youtube-frame" class="youtube-player"></div>
+      </div>
+      <div class="current-time">⏰ Поточний час: <span class="time-value" id="current-time">0:00</span></div>
+    </div>
+  </div>
+
+  <div class="chart-container" id="chart-block">
+    <div class="card-title" style="text-align:center;">📈 Графік збереження уваги</div>
+    <div class="chart-wrapper" id="chartWrapper">
+      <svg class="chart-svg" id="retentionChart"></svg>
+      <div class="tooltip" id="tooltip"></div>
+    </div>
+  </div>
+
+  <div class="footer" id="ftr">🎯 Натисніть на точку/лінію, щоб перейти у відео</div>
+</div>
+
+<script>
+const audienceData = [
+  {position: 0.00, retention: 99.47},
+  {position: 1.00, retention: 90.16},
+  {position: 1.00, retention: 90.22},
+  {position: 1.00, retention: 87.13},
+  {position: 2.00, retention: 84.92},
+  {position: 2.00, retention: 85.37},
+  {position: 2.00, retention: 81.73},
+  {position: 3.00, retention: 78.33},
+  {position: 3.00, retention: 82.10},
+  {position: 3.00, retention: 81.33},
+  {position: 4.00, retention: 78.40},
+  {position: 4.00, retention: 79.65},
+  {position: 4.00, retention: 76.36},
+  {position: 5.00, retention: 75.76},
+  {position: 5.00, retention: 77.02},
+  {position: 5.00, retention: 73.36},
+  {position: 6.00, retention: 70.76},
+  {position: 6.00, retention: 73.63},
+  {position: 6.00, retention: 71.44},
+  {position: 7.00, retention: 69.29},
+  {position: 7.00, retention: 71.56},
+  {position: 7.00, retention: 68.69},
+  {position: 8.00, retention: 68.04},
+  {position: 8.00, retention: 70.36},
+  {position: 8.00, retention: 67.35},
+  {position: 9.00, retention: 64.78},
+  {position: 9.00, retention: 67.45},
+  {position: 9.00, retention: 65.17},
+  {position: 10.00, retention: 63.21},
+  {position: 10.00, retention: 65.48},
+  {position: 10.00, retention: 62.89},
+  {position: 11.00, retention: 61.48},
+  {position: 11.00, retention: 63.77},
+  {position: 11.00, retention: 61.38},
+  {position: 12.00, retention: 63.24},
+  {position: 12.00, retention: 61.04},
+  {position: 12.00, retention: 60.76},
+  {position: 13.00, retention: 58.88},
+  {position: 13.00, retention: 61.17},
+  {position: 13.00, retention: 58.80},
+  {position: 14.00, retention: 57.61},
+  {position: 14.00, retention: 59.88},
+  {position: 14.00, retention: 57.53},
+  {position: 15.00, retention: 55.92},
+  {position: 15.00, retention: 58.34},
+  {position: 15.00, retention: 56.09},
+  {position: 16.00, retention: 54.51},
+  {position: 16.00, retention: 56.63},
+  {position: 16.00, retention: 54.23},
+  {position: 17.00, retention: 52.91},
+  {position: 17.00, retention: 55.04},
+  {position: 17.00, retention: 52.74},
+  {position: 18.00, retention: 50.94},
+  {position: 18.00, retention: 53.15},
+  {position: 18.00, retention: 51.10},
+  {position: 19.00, retention: 50.16},
+  {position: 19.00, retention: 52.27},
+  {position: 19.00, retention: 49.80},
+  {position: 20.00, retention: 46.62},
+  {position: 20.00, retention: 48.46},
+  {position: 20.00, retention: 46.25},
+  {position: 21.00, retention: 44.41},
+  {position: 21.00, retention: 46.70},
+  {position: 21.00, retention: 45.01},
+  {position: 22.00, retention: 43.81},
+  {position: 22.00, retention: 45.43},
+  {position: 22.00, retention: 43.21},
+  {position: 23.00, retention: 42.66},
+  {position: 23.00, retention: 44.16},
+  {position: 23.00, retention: 41.88},
+  {position: 24.00, retention: 43.20},
+  {position: 24.00, retention: 40.92},
+  {position: 24.00, retention: 41.74},
+  {position: 25.00, retention: 40.65},
+  {position: 25.00, retention: 42.81},
+  {position: 25.00, retention: 41.38},
+  {position: 26.00, retention: 40.47},
+  {position: 26.00, retention: 41.81},
+  {position: 26.00, retention: 39.69},
+  {position: 27.00, retention: 39.88},
+  {position: 27.00, retention: 41.23},
+  {position: 27.00, retention: 39.16},
+  {position: 28.00, retention: 38.61},
+  {position: 28.00, retention: 40.60},
+  {position: 28.00, retention: 39.23},
+  {position: 29.00, retention: 38.73},
+  {position: 29.00, retention: 40.06},
+  {position: 29.00, retention: 38.11},
+  {position: 30.00, retention: 38.17},
+  {position: 30.00, retention: 39.50},
+  {position: 30.00, retention: 37.62},
+  {position: 31.00, retention: 37.88},
+  {position: 31.00, retention: 39.66},
+  {position: 31.00, retention: 38.21},
+  {position: 32.00, retention: 38.10},
+  {position: 32.00, retention: 39.64},
+  {position: 32.00, retention: 37.92},
+  {position: 33.00, retention: 36.67},
+  {position: 33.00, retention: 38.09},
+  {position: 33.00, retention: 36.57},
+  {position: 34.00, retention: 36.32},
+  {position: 34.00, retention: 37.77},
+  {position: 34.00, retention: 36.33},
+  {position: 35.00, retention: 36.02},
+  {position: 35.00, retention: 37.43},
+  {position: 35.00, retention: 36.14},
+  {position: 36.00, retention: 35.71},
+  {position: 36.00, retention: 37.12},
+  {position: 36.00, retention: 35.86},
+  {position: 37.00, retention: 36.28},
+  {position: 37.00, retention: 35.05},
+  {position: 37.00, retention: 34.91},
+  {position: 38.00, retention: 34.51},
+  {position: 38.00, retention: 35.87},
+  {position: 38.00, retention: 34.69},
+  {position: 39.00, retention: 34.08},
+  {position: 39.00, retention: 35.43},
+  {position: 39.00, retention: 34.25},
+  {position: 40.00, retention: 33.59},
+  {position: 40.00, retention: 34.83},
+  {position: 40.00, retention: 33.54},
+  {position: 41.00, retention: 33.05},
+  {position: 41.00, retention: 34.26},
+  {position: 41.00, retention: 32.95},
+  {position: 42.00, retention: 32.26},
+  {position: 42.00, retention: 33.36},
+  {position: 42.00, retention: 31.89},
+  {position: 43.00, retention: 31.29},
+  {position: 43.00, retention: 32.72},
+  {position: 43.00, retention: 31.65},
+  {position: 44.00, retention: 31.17},
+  {position: 44.00, retention: 32.14},
+  {position: 44.00, retention: 30.65},
+  {position: 45.00, retention: 30.92},
+  {position: 45.00, retention: 31.89},
+  {position: 45.00, retention: 30.42},
+  {position: 46.00, retention: 29.59},
+  {position: 46.00, retention: 31.14},
+  {position: 46.00, retention: 30.29},
+  {position: 47.00, retention: 30.05},
+  {position: 47.00, retention: 30.95},
+  {position: 47.00, retention: 29.58},
+  {position: 48.00, retention: 29.76},
+  {position: 48.00, retention: 30.69},
+  {position: 48.00, retention: 29.33},
+  {position: 49.00, retention: 30.42},
+  {position: 49.00, retention: 29.00},
+  {position: 49.00, retention: 29.50},
+  {position: 50.00, retention: 28.77},
+  {position: 50.00, retention: 29.31},
+  {position: 50.00, retention: 30.23},
+  {position: 51.00, retention: 28.74},
+  {position: 51.00, retention: 29.61},
+  {position: 51.00, retention: 28.22},
+  {position: 52.00, retention: 28.10},
+  {position: 52.00, retention: 28.93},
+  {position: 52.00, retention: 27.55},
+  {position: 53.00, retention: 27.18},
+  {position: 53.00, retention: 28.47},
+  {position: 53.00, retention: 27.65},
+  {position: 54.00, retention: 27.37},
+  {position: 54.00, retention: 28.20},
+  {position: 54.00, retention: 26.94},
+  {position: 55.00, retention: 26.96},
+  {position: 55.00, retention: 27.72},
+  {position: 55.00, retention: 26.46},
+  {position: 56.00, retention: 26.35},
+  {position: 56.00, retention: 27.59},
+  {position: 56.00, retention: 26.80},
+  {position: 57.00, retention: 26.28},
+  {position: 57.00, retention: 26.98},
+  {position: 57.00, retention: 25.72},
+  {position: 58.00, retention: 26.99},
+  {position: 58.00, retention: 27.96},
+  {position: 58.00, retention: 26.66},
+  {position: 59.00, retention: 27.03},
+  {position: 59.00, retention: 28.31},
+  {position: 59.00, retention: 27.17},
+  {position: 60.00, retention: 24.42},
+  {position: 60.00, retention: 25.09},
+  {position: 60.00, retention: 24.10},
+  {position: 61.00, retention: 24.23},
+  {position: 61.00, retention: 24.91},
+  {position: 61.00, retention: 24.08},
+  {position: 62.00, retention: 24.76},
+  {position: 62.00, retention: 23.97},
+  {position: 62.00, retention: 24.05},
+  {position: 63.00, retention: 23.96},
+  {position: 63.00, retention: 24.68},
+  {position: 63.00, retention: 23.93},
+  {position: 64.00, retention: 23.77},
+  {position: 64.00, retention: 24.45},
+  {position: 64.00, retention: 23.69},
+  {position: 65.00, retention: 23.44},
+  {position: 65.00, retention: 24.19},
+  {position: 65.00, retention: 23.55},
+  {position: 66.00, retention: 23.26},
+  {position: 66.00, retention: 23.85},
+  {position: 66.00, retention: 23.17},
+  {position: 67.00, retention: 22.81},
+  {position: 67.00, retention: 23.33},
+  {position: 67.00, retention: 22.55},
+  {position: 68.00, retention: 22.31},
+  {position: 68.00, retention: 23.04},
+  {position: 68.00, retention: 22.49},
+  {position: 69.00, retention: 22.13},
+  {position: 69.00, retention: 22.65},
+  {position: 69.00, retention: 21.74},
+  {position: 70.00, retention: 21.82},
+  {position: 70.00, retention: 22.33},
+  {position: 70.00, retention: 21.42},
+  {position: 71.00, retention: 21.00},
+  {position: 71.00, retention: 21.87},
+  {position: 71.00, retention: 21.43},
+  {position: 72.00, retention: 21.87},
+  {position: 72.00, retention: 22.45},
+  {position: 72.00, retention: 21.53},
+  {position: 73.00, retention: 20.78},
+  {position: 73.00, retention: 21.24},
+  {position: 73.00, retention: 20.41},
+  {position: 74.00, retention: 20.84},
+  {position: 74.00, retention: 19.97},
+  {position: 74.00, retention: 20.42},
+  {position: 75.00, retention: 19.84},
+  {position: 75.00, retention: 20.22},
+  {position: 75.00, retention: 20.65},
+  {position: 76.00, retention: 20.13},
+  {position: 76.00, retention: 20.60},
+  {position: 76.00, retention: 19.89},
+  {position: 77.00, retention: 20.07},
+  {position: 77.00, retention: 20.55},
+  {position: 77.00, retention: 19.84},
+  {position: 78.00, retention: 19.70},
+  {position: 78.00, retention: 20.41},
+  {position: 78.00, retention: 19.94},
+  {position: 79.00, retention: 19.92},
+  {position: 79.00, retention: 20.35},
+  {position: 79.00, retention: 19.65},
+  {position: 80.00, retention: 19.78},
+  {position: 80.00, retention: 20.19},
+  {position: 80.00, retention: 19.51},
+  {position: 81.00, retention: 19.17},
+  {position: 81.00, retention: 19.87},
+  {position: 81.00, retention: 19.46},
+  {position: 82.00, retention: 19.33},
+  {position: 82.00, retention: 19.73},
+  {position: 82.00, retention: 19.06},
+  {position: 83.00, retention: 19.23},
+  {position: 83.00, retention: 19.68},
+  {position: 83.00, retention: 19.08},
+  {position: 84.00, retention: 19.13},
+  {position: 84.00, retention: 19.67},
+  {position: 84.00, retention: 19.22},
+  {position: 85.00, retention: 19.16},
+  {position: 85.00, retention: 19.61},
+  {position: 85.00, retention: 19.09},
+  {position: 86.00, retention: 19.19},
+  {position: 86.00, retention: 19.66},
+  {position: 86.00, retention: 19.22},
+  {position: 87.00, retention: 19.06},
+  {position: 87.00, retention: 18.98},
+  {position: 87.00, retention: 19.48},
+  {position: 88.00, retention: 18.95},
+  {position: 88.00, retention: 19.50},
+  {position: 88.00, retention: 19.10},
+  {position: 89.00, retention: 19.01},
+  {position: 89.00, retention: 19.60},
+  {position: 89.00, retention: 19.48},
+  {position: 90.00, retention: 19.11},
+  {position: 90.00, retention: 19.76},
+  {position: 90.00, retention: 19.85},
+  {position: 91.00, retention: 19.14},
+  {position: 91.00, retention: 19.85},
+  {position: 91.00, retention: 20.02},
+  {position: 92.00, retention: 19.80},
+  {position: 92.00, retention: 19.01},
+  {position: 92.00, retention: 19.68},
+  {position: 93.00, retention: 19.01},
+  {position: 93.00, retention: 19.73},
+  {position: 93.00, retention: 19.92},
+  {position: 94.00, retention: 18.84},
+  {position: 94.00, retention: 19.50},
+  {position: 94.00, retention: 19.59},
+  {position: 95.00, retention: 18.71},
+  {position: 95.00, retention: 19.40},
+  {position: 95.00, retention: 19.47},
+  {position: 96.00, retention: 19.30},
+  {position: 96.00, retention: 18.62},
+  {position: 96.00, retention: 19.38},
+  {position: 97.00, retention: 19.19},
+  {position: 97.00, retention: 18.47},
+  {position: 97.00, retention: 19.24},
+  {position: 98.00, retention: 19.04},
+  {position: 98.00, retention: 18.35},
+  {position: 98.00, retention: 19.09},
+  {position: 99.00, retention: 18.95},
+  {position: 99.00, retention: 18.31},
+  {position: 99.00, retention: 18.99}
+];
+
+let videoDurationSeconds = null;
+let currentVideoTime = 0;
+let currentLine = null;
+let youtubePlayer = null;
+let isPlayerReady = false;
+
+// ------- EMBED CONTROLS (query params) --------
+function qp(name, def=null) {
+  const v = new URLSearchParams(location.search).get(name);
+  return v === null ? def : v;
+}
+const compact = qp('compact','1') === '1';          // default ON for Notion
+const view = qp('view','both');                     // 'both' | 'chart' | 'video'
+const hideHeader = qp('hideHeader','1') === '1';    // default ON to save space
+const hideFooter = qp('hideFooter','1') === '1';    // default ON
+const chartH = parseInt(qp('h','0')) || 0;          // custom height in px
+const lazy = qp('lazy','1') === '1';                // lazy-load YouTube until click
+
+if (compact) document.body.classList.add('compact');
+if (hideHeader) document.getElementById('hdr').classList.add('hidden');
+if (hideFooter) document.getElementById('ftr').classList.add('hidden');
+if (view === 'chart') document.getElementById('video-block').classList.add('hidden');
+if (view === 'video') document.getElementById('chart-block').classList.add('hidden');
+if (chartH > 0) document.getElementById('chartWrapper').style.height = chartH + 'px';
+
+// --------- UTIL ---------
+function formatTime(seconds) {
+  if (seconds == null || isNaN(seconds)) return '--:--';
+  const m = Math.floor(seconds/60), s = Math.floor(seconds%60);
+  return m + ':' + s.toString().padStart(2,'0');
+}
+function percentToSeconds(percent) { return (videoDurationSeconds==null) ? null : (percent/100)*videoDurationSeconds; }
+function secondsToPercent(seconds) { return (videoDurationSeconds==null) ? 0 : (seconds/videoDurationSeconds)*100; }
+
+// --------- UI STATE ---------
+function updateCurrentTime(seconds) {
+  currentVideoTime = seconds;
+  document.getElementById('current-time').textContent = formatTime(seconds);
+  updateCurrentLine(seconds);
+}
+function updateCurrentLine(seconds) {
+  if (currentLine) currentLine.remove();
+  const svg = document.getElementById('retentionChart');
+  const rect = svg.getBoundingClientRect();
+  const margin = 60, chartWidth = rect.width - margin*2;
+  const x = margin + (secondsToPercent(seconds)/100) * chartWidth;
+  currentLine = document.createElementNS('http://www.w3.org/2000/svg','line');
+  currentLine.setAttribute('x1', x);
+  currentLine.setAttribute('y1', 40);
+  currentLine.setAttribute('x2', x);
+  currentLine.setAttribute('y2', rect.height - 80);
+  currentLine.setAttribute('class','chart-current-line');
+  svg.appendChild(currentLine);
+}
+
+// --------- YT LOADING ---------
+function loadYouTube() {
+  if (window._ytLoaded) return;
+  window._ytLoaded = true;
+  const fallbackTimeout = setTimeout(createIframeFallback, 5000);
+  if (!window.YT) {
+    const tag = document.createElement('script');
+    tag.src = 'https://www.youtube.com/iframe_api';
+    tag.onerror = () => { clearTimeout(fallbackTimeout); createIframeFallback(); };
+    document.head.appendChild(tag);
+    window.onYouTubeIframeAPIReady = () => { clearTimeout(fallbackTimeout); createYouTubePlayer(); };
+  } else {
+    clearTimeout(fallbackTimeout); createYouTubePlayer();
+  }
+}
+function createYouTubePlayer() {
+  try {
+    youtubePlayer = new YT.Player('youtube-frame', {
+      height: '100%', width: '100%', videoId: 'DZzKu_AIOWk',
+      playerVars: { enablejsapi: 1, origin: window.location.origin, playsinline: 1, controls: 1, rel: 0, modestbranding: 1 },
+      events: { onReady: onPlayerReady, onStateChange: onPlayerStateChange, onError: onPlayerError }
+    });
+  } catch (e) { createIframeFallback(); }
+}
+function createIframeFallback() {
+  const div = document.getElementById('youtube-frame');
+  if (!div) return;
+  div.innerHTML = '<iframe id="youtube-iframe" src="https://www.youtube.com/embed/DZzKu_AIOWk" frameborder="0" allowfullscreen style="width:100%;height:100%;border:0;"></iframe>';
+}
+function onPlayerError() { createIframeFallback(); }
+function onPlayerReady() {
+  isPlayerReady = true;
+  try {
+    const dur = youtubePlayer.getDuration();
+    if (dur && !isNaN(dur)) {
+      videoDurationSeconds = Math.floor(dur);
+      document.getElementById('subtitle').textContent = 'YouTube відео (' + formatTime(videoDurationSeconds) + ')';
+      createChart();
+    }
+  } catch (e) { }
+  setInterval(() => {
+    if (youtubePlayer && youtubePlayer.getCurrentTime) {
+      try { updateCurrentTime(youtubePlayer.getCurrentTime()); } catch(_){}
+    }
+  }, 500);
+}
+function onPlayerStateChange() { /* no-op */ }
+
+// Lazy: only load YT when the video block is visible or user interacts
+if (!lazy) loadYouTube();
+document.getElementById('video-block').addEventListener('click', () => loadYouTube(), { once: true });
+
+// --------- TOOLTIP ---------
+function showTooltip(event, position, retention) {
+  const tooltip = document.getElementById('tooltip');
+  const sec = percentToSeconds(position);
+  const label = (sec==null) ? (position.toFixed(0)+'%') : formatTime(sec);
+  tooltip.innerHTML = '<div><strong>Час: ' + label + '</strong></div>' +
+                      '<div>Збереження уваги: ' + retention.toFixed(2) + '%</div>';
+  tooltip.style.left = (event.pageX + 10) + 'px';
+  tooltip.style.top = (event.pageY - 10) + 'px';
+  tooltip.style.opacity = '1';
+}
+function hideTooltip() { document.getElementById('tooltip').style.opacity = '0'; }
+
+// --------- CHART ---------
+function getYScaleBounds() {
+  const mins = Math.min(...audienceData.map(d => d.retention));
+  const maxs = Math.max(...audienceData.map(d => d.retention));
+  const yMin = Math.max(0, Math.floor(mins/5)*5);
+  const yMax = Math.min(100, Math.ceil(maxs/5)*5);
+  return { yMin, yMax };
+}
+function createChart() {
+  const svg = document.getElementById('retentionChart');
+  if (!svg) return;
+  const rect = svg.getBoundingClientRect();
+  if (rect.width === 0 || rect.height === 0) { setTimeout(createChart, 100); return; }
+
+  const width = rect.width, height = rect.height;
+  const margin = 60, chartWidth = width - margin*2, chartHeight = height - margin*2;
+  svg.innerHTML = '';
+  let svgContent = '';
+
+  const b = getYScaleBounds();
+  const yMin = b.yMin, yMax = b.yMax;
+  const yRange = Math.max(1, yMax - yMin);
+
+  for (let i=0;i<=10;i++) {
+    const x = margin + (i/10)*chartWidth;
+    svgContent += '<line x1="'+x+'" y1="40" x2="'+x+'" y2="'+(height-80)+'" class="chart-grid"/>';
+    const label = (videoDurationSeconds==null) ? (i*10 + '%') : formatTime(percentToSeconds(i*10));
+    svgContent += '<text x="'+x+'" y="'+(height-60)+'" class="chart-text">'+label+'</text>';
+  }
+  const ySteps = Math.min(10, Math.floor(yRange/5)+1);
+  for (let i=0;i<=ySteps;i++) {
+    const yVal = yMin + (i/ySteps)*yRange;
+    const y = 40 + chartHeight - ((yVal - yMin)/yRange)*chartHeight;
+    svgContent += '<line x1="'+margin+'" y1="'+y+'" x2="'+(width-margin)+'" y2="'+y+'" class="chart-grid"/>';
+    svgContent += '<text x="'+(margin-10)+'" y="'+(y+4)+'" class="chart-text" text-anchor="end">'+yVal.toFixed(0)+'%</text>';
+  }
+  svgContent += '<line x1="'+margin+'" y1="'+(height-80)+'" x2="'+(width-margin)+'" y2="'+(height-80)+'" class="chart-axis"/>';
+  svgContent += '<line x1="'+margin+'" y1="40" x2="'+margin+'" y2="'+(height-80)+'" class="chart-axis"/>';
+  svgContent += '<text x="'+(width/2)+'" y="'+(height-20)+'" class="chart-label">Час відео ('+(videoDurationSeconds==null?'%':'хв:сс')+')</text>';
+  svgContent += '<text x="20" y="'+(height/2)+'" class="chart-label" transform="rotate(-90 20 '+(height/2)+')">Збереження уваги (%)</text>';
+
+  let pathData = '';
+  audienceData.forEach((p,i)=>{
+    const x = margin + (p.position/100)*chartWidth;
+    const y = 40 + chartHeight - ((p.retention - yMin)/yRange)*chartHeight;
+    pathData += (i===0 ? ('M '+x+' '+y) : (' L '+x+' '+y));
+  });
+  svgContent += '<path d="'+pathData+'" class="chart-line" style="cursor:pointer;"/>';
+
+  audienceData.forEach(p=>{
+    const x = margin + (p.position/100)*chartWidth;
+    const y = 40 + chartHeight - ((p.retention - yMin)/yRange)*chartHeight;
+    svgContent += '<circle cx="'+x+'" cy="'+y+'" class="chart-dot" data-position="'+p.position+'" data-retention="'+p.retention+'"/>';
+  });
+
+  svg.innerHTML = svgContent;
+
+  setTimeout(()=>{
+    const path = svg.querySelector('path');
+    if (path) path.addEventListener('click', (e)=>{
+      const r = svg.getBoundingClientRect();
+      const x = Math.min(Math.max(e.clientX - r.left, margin), width - margin);
+      const percent = ((x - margin)/chartWidth)*100;
+      const seconds = videoDurationSeconds==null ? 0 : percentToSeconds(percent);
+      if (lazy) loadYouTube();
+      setTimeout(()=> seekToTime(seconds), 50);
+    });
+    svg.querySelectorAll('.chart-dot').forEach(c=>{
+      const position = parseFloat(c.getAttribute('data-position'));
+      const retention = parseFloat(c.getAttribute('data-retention'));
+      c.addEventListener('mouseenter', (e)=>showTooltip(e, position, retention));
+      c.addEventListener('mouseleave', hideTooltip);
+      c.addEventListener('click', ()=>{
+        if (lazy) loadYouTube();
+        const s = percentToSeconds(position) ?? 0;
+        seekToTime(s); hideTooltip();
+      });
+    });
+  }, 10);
+}
+
+// --------- INIT ---------
+document.addEventListener('DOMContentLoaded', ()=>{
+  document.getElementById('status').textContent = '📊 Створення графіка...';
+  setTimeout(()=>{ try { createChart(); document.getElementById('status').textContent = lazy ? '▶️ Натисніть щоб завантажити відео' : '🎥 Підключення до YouTube...'; if (!lazy) loadYouTube(); } catch(e){ document.getElementById('status').textContent='⚠️ Помилка створення графіка'; } }, 60);
+  let t; window.addEventListener('resize', ()=>{ clearTimeout(t); t = setTimeout(createChart, 120); });
+});
+
+window.addEventListener('error', (e)=>{
+  console.error(e); document.getElementById('status').textContent = '⚠️ Сталася помилка';
+});
+
+// --------- SEEK ---------
+function seekToTime(seconds) {
+  updateCurrentTime(seconds);
+  if (youtubePlayer && youtubePlayer.seekTo && isPlayerReady) {
+    try { youtubePlayer.seekTo(seconds, true); return; } catch(_){}
+  }
+  const iframe = document.getElementById('youtube-iframe');
+  if (iframe && iframe.contentWindow) {
+    try { iframe.contentWindow.postMessage(JSON.stringify({ event: 'command', func: 'seekTo', args: [seconds, true] }), 'https://www.youtube.com'); return; } catch(_){}
+  }
+  if (iframe) {
+    iframe.src = 'https://www.youtube.com/embed/pqgH2xfmRj0?enablejsapi=1&origin=' + encodeURIComponent(window.location.origin) + '&start=' + Math.floor(seconds) + '&autoplay=1';
+  }
+}
+</script>
+</body>
+</html>
